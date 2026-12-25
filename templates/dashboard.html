@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChurnCopilot — Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <header class="topbar">
+        <h2>ChurnCopilot</h2>
+        <div class="topbar-right">
+            <span>{{ user_name }}</span>
+            <a href="{{ url_for('logout') }}" class="btn-outline">Logout</a>
+        </div>
+    </header>
+
+    <main class="container">
+        <div class="card upload-bar">
+            <div>
+                <h3>Customer Churn Workspace</h3>
+                <p class="subtitle">Upload a customer CSV to predict churn risk and draft AI retention emails.</p>
+            </div>
+            <div class="upload-actions">
+                <input type="file" id="csvFile" accept=".csv" class="file-input">
+                <button id="uploadBtn" class="btn-primary btn-inline">Upload CSV</button>
+            </div>
+        </div>
+        <div id="uploadStatus" class="status-msg" style="display:none;"></div>
+
+        <div class="stats-grid">
+            <div class="card stat-card">
+                <span class="stat-label">Total Customers</span>
+                <h2 id="statTotal">0</h2>
+            </div>
+            <div class="card stat-card">
+                <span class="stat-label">High Risk Accounts</span>
+                <h2 id="statHighRisk" class="text-danger">0</h2>
+            </div>
+            <div class="card stat-card">
+                <span class="stat-label">Monthly Revenue at Risk</span>
+                <h2 id="statRevenue">$0</h2>
+            </div>
+        </div>
+
+        <div class="card table-card">
+            <div class="table-header">
+                <h3>Customer Risk List</h3>
+                <button id="refreshBtn" class="btn-outline">Refresh</button>
+            </div>
+            <div class="table-responsive">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Customer</th>
+                            <th>Plan</th>
+                            <th>Spend</th>
+                            <th>Churn Risk</th>
+                            <th>Top Signal</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="customerTableBody">
+                        <tr>
+                            <td colspan="6" class="empty-cell">No customers uploaded yet. Upload your sample CSV above.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <div id="emailModal" class="modal" style="display:none;">
+        <div class="modal-content card">
+            <div class="modal-header">
+                <h3 id="modalTitle">AI Retention Email Draft</h3>
+                <button id="closeModal" class="btn-outline">Close</button>
+            </div>
+            <textarea id="emailDraftText" rows="10" readonly></textarea>
+            <div class="modal-actions">
+                <button id="copyEmailBtn" class="btn-primary btn-inline">Copy Email</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
