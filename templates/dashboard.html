@@ -1,88 +1,104 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ChurnCopilot — Dashboard</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChurnCopilot — Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
-    <header class="topbar">
-        <h2>ChurnCopilot</h2>
-        <div class="topbar-right">
-            <span>{{ user_name }}</span>
-            <a href="{{ url_for('logout') }}" class="btn-outline">Logout</a>
-        </div>
+  <div class="container">
+    <!-- Top Header -->
+    <header class="header">
+      <div>
+        <h1 class="brand-title">ChurnCopilot</h1>
+        <p class="brand-subtitle">Customer Churn Risk & AI Retention Copilot</p>
+      </div>
+      <div class="header-actions">
+        <span class="user-badge">{{ session.get('username', 'User') }}</span>
+        <a href="/logout" class="btn btn-outline">Logout</a>
+      </div>
     </header>
 
-    <main class="container">
-        <div class="card upload-bar">
-            <div>
-                <h3>Customer Churn Workspace</h3>
-                <p class="subtitle">Upload a customer CSV to predict churn risk and draft AI retention emails.</p>
-            </div>
-            <div class="upload-actions">
-                <input type="file" id="csvFile" accept=".csv" class="file-input">
-                <button id="uploadBtn" class="btn-primary btn-inline">Upload CSV</button>
-            </div>
-        </div>
-        <div id="uploadStatus" class="status-msg" style="display:none;"></div>
+    <!-- Upload CSV Section -->
+    <section class="card upload-section">
+      <div>
+        <h2>Upload Customer Dataset</h2>
+        <p class="muted">Upload a `.csv` file with subscription details to predict churn and generate AI retention emails.</p>
+      </div>
+      <form id="upload-form" class="upload-form" enctype="multipart/form-data">
+        <input type="file" id="csv-file" name="file" accept=".csv" required />
+        <button type="submit" class="btn btn-primary" id="upload-btn">Upload CSV</button>
+      </form>
+      <div id="upload-status" class="status-text"></div>
+    </section>
 
-        <div class="stats-grid">
-            <div class="card stat-card">
-                <span class="stat-label">Total Customers</span>
-                <h2 id="statTotal">0</h2>
-            </div>
-            <div class="card stat-card">
-                <span class="stat-label">High Risk Accounts</span>
-                <h2 id="statHighRisk" class="text-danger">0</h2>
-            </div>
-            <div class="card stat-card">
-                <span class="stat-label">Monthly Revenue at Risk</span>
-                <h2 id="statRevenue">$0</h2>
-            </div>
-        </div>
+    <!-- KPI Cards -->
+    <section class="stats-grid">
+      <div class="card kpi-card">
+        <span class="kpi-label">Total Customers</span>
+        <strong class="kpi-value" id="stat-total">0</strong>
+      </div>
+      <div class="card kpi-card">
+        <span class="kpi-label">High Risk Accounts</span>
+        <strong class="kpi-value text-danger" id="stat-high-risk">0</strong>
+      </div>
+      <div class="card kpi-card">
+        <span class="kpi-label">Monthly Revenue at Risk</span>
+        <strong class="kpi-value" id="stat-revenue">$0</strong>
+      </div>
+    </section>
 
-        <div class="card table-card">
-            <div class="table-header">
-                <h3>Customer Risk List</h3>
-                <button id="refreshBtn" class="btn-outline">Refresh</button>
-            </div>
-            <div class="table-responsive">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Customer</th>
-                            <th>Plan</th>
-                            <th>Spend</th>
-                            <th>Churn Risk</th>
-                            <th>Top Signal</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="customerTableBody">
-                        <tr>
-                            <td colspan="6" class="empty-cell">No customers uploaded yet. Upload your sample CSV above.</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </main>
+    <!-- Customer Risk Table -->
+    <section class="card">
+      <div class="table-header">
+        <h2>Customer Risk List</h2>
+        <button type="button" class="btn btn-outline" onclick="loadCustomers()">Refresh</button>
+      </div>
 
-    <div id="emailModal" class="modal" style="display:none;">
-        <div class="modal-content card">
-            <div class="modal-header">
-                <h3 id="modalTitle">AI Retention Email Draft</h3>
-                <button id="closeModal" class="btn-outline">Close</button>
-            </div>
-            <textarea id="emailDraftText" rows="10" readonly></textarea>
-            <div class="modal-actions">
-                <button id="copyEmailBtn" class="btn-primary btn-inline">Copy Email</button>
-            </div>
-        </div>
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Customer</th>
+              <th>Plan</th>
+              <th>Spend</th>
+              <th>Churn Risk</th>
+              <th>Top Signal</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="customers-tbody">
+            <tr>
+              <td colspan="6" class="muted center">Loading customers...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <!-- AI Email Draft Modal -->
+  <div id="email-modal" class="modal" style="display: none;">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>AI Retention Email Draft</h3>
+        <button type="button" class="close-btn" onclick="closeModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" id="modal-customer-info"></p>
+        <label for="email-subject">Subject</label>
+        <input type="text" id="email-subject" readonly />
+        <label for="email-body">Message</label>
+        <textarea id="email-body" rows="8" readonly></textarea>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" onclick="copyEmail()">Copy Email</button>
+        <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+      </div>
     </div>
+  </div>
 
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
 </html>
