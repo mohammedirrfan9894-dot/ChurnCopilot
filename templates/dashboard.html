@@ -6,63 +6,56 @@
   <title>ChurnCopilot — Dashboard</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
-<body>
-  <div class="container">
-    <!-- Top Header -->
-    <header class="header">
-      <div>
-        <h1 class="brand-title">ChurnCopilot</h1>
-        <p class="brand-subtitle">Customer Churn Risk & AI Retention Copilot</p>
-      </div>
-      <div class="header-actions">
-        <span class="user-badge">{{ session.get('username', 'User') }}</span>
-        <a href="/logout" class="btn btn-outline">Logout</a>
-      </div>
-    </header>
+<body class="dashboard-body">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <h1>ChurnCopilot</h1>
+      <span class="subtitle">AI Retention &amp; Churn Prediction</span>
+    </div>
+    <div class="topbar-actions">
+      <span class="user-greeting">Hi, {{ session.get('username', 'User') }}</span>
+      <a href="/logout" class="btn btn-outline">Logout</a>
+    </div>
+  </header>
 
-    <!-- Upload CSV Section -->
-    <section class="card upload-section">
-      <div>
-        <h2>Upload Customer Dataset</h2>
-        <p class="muted">Upload a `.csv` file with subscription details to predict churn and generate AI retention emails.</p>
+  <main class="container">
+    <!-- KPI Stats -->
+    <section class="stats-grid">
+      <div class="stat-card">
+        <p class="stat-label">Total Customers</p>
+        <h2 id="stat-total" class="stat-value">0</h2>
       </div>
+      <div class="stat-card">
+        <p class="stat-label">High Risk</p>
+        <h2 id="stat-high-risk" class="stat-value danger">0</h2>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Revenue at Risk</p>
+        <h2 id="stat-revenue" class="stat-value">$0.00</h2>
+      </div>
+    </section>
+
+    <!-- CSV Upload Section -->
+    <section class="card upload-card">
+      <h3>Upload Customer CSV</h3>
+      <p class="muted">Select a <code>.csv</code> file to analyze churn risk and generate retention drafts.</p>
       <form id="upload-form" class="upload-form" enctype="multipart/form-data">
         <input type="file" id="csv-file" name="file" accept=".csv" required />
         <button type="submit" class="btn btn-primary" id="upload-btn">Upload CSV</button>
       </form>
-      <div id="upload-status" class="status-text"></div>
+      <p id="upload-status" class="upload-status"></p>
     </section>
 
-    <!-- KPI Cards -->
-    <section class="stats-grid">
-      <div class="card kpi-card">
-        <span class="kpi-label">Total Customers</span>
-        <strong class="kpi-value" id="stat-total">0</strong>
-      </div>
-      <div class="card kpi-card">
-        <span class="kpi-label">High Risk Accounts</span>
-        <strong class="kpi-value text-danger" id="stat-high-risk">0</strong>
-      </div>
-      <div class="card kpi-card">
-        <span class="kpi-label">Monthly Revenue at Risk</span>
-        <strong class="kpi-value" id="stat-revenue">$0</strong>
-      </div>
-    </section>
-
-    <!-- Customer Risk Table -->
-    <section class="card">
-      <div class="table-header">
-        <h2>Customer Risk List</h2>
-        <button type="button" class="btn btn-outline" onclick="loadCustomers()">Refresh</button>
-      </div>
-
+    <!-- Customers Risk Table -->
+    <section class="card table-card">
+      <h3>Customer Churn Risk</h3>
       <div class="table-wrapper">
-        <table>
+        <table class="customers-table">
           <thead>
             <tr>
               <th>Customer</th>
               <th>Plan</th>
-              <th>Spend</th>
+              <th>Monthly Spend</th>
               <th>Churn Risk</th>
               <th>Top Signal</th>
               <th>Action</th>
@@ -70,31 +63,29 @@
           </thead>
           <tbody id="customers-tbody">
             <tr>
-              <td colspan="6" class="muted center">Loading customers...</td>
+              <td colspan="6" class="muted center">No customers yet. Upload a CSV to get started.</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
-  </div>
+  </main>
 
-  <!-- AI Email Draft Modal -->
-  <div id="email-modal" class="modal" style="display: none;">
+  <!-- AI Retention Email Modal -->
+  <div id="email-modal" class="modal-overlay" style="display: none;">
     <div class="modal-content">
       <div class="modal-header">
         <h3>AI Retention Email Draft</h3>
         <button type="button" class="close-btn" onclick="closeModal()">&times;</button>
       </div>
-      <div class="modal-body">
-        <p class="muted" id="modal-customer-info"></p>
-        <label for="email-subject">Subject</label>
-        <input type="text" id="email-subject" readonly />
-        <label for="email-body">Message</label>
-        <textarea id="email-body" rows="8" readonly></textarea>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-primary" onclick="copyEmail()">Copy Email</button>
+      <p id="modal-customer-info" class="muted"></p>
+      <label for="email-subject">Subject</label>
+      <input type="text" id="email-subject" class="modal-input" />
+      <label for="email-body">Message</label>
+      <textarea id="email-body" class="modal-textarea" rows="8"></textarea>
+      <div class="modal-actions">
         <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+        <button type="button" class="btn btn-primary" onclick="copyEmail()">Copy Email</button>
       </div>
     </div>
   </div>
