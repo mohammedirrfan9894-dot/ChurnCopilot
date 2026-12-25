@@ -1,58 +1,66 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ChurnCopilot — {{ 'Sign In' if mode == 'login' else 'Create Account' }}</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChurnCopilot — Sign In</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
-<body>
-    <div class="auth-wrapper">
-        <div class="auth-card">
-            <div class="brand-header">
-                <h1>ChurnCopilot</h1>
-                <p>{{ 'Sign in to your retention workspace' if mode == 'login' else 'Create your free SaaS workspace' }}</p>
-            </div>
+<body class="auth-body">
+  <div class="auth-card">
+    <h1 class="brand-title">ChurnCopilot</h1>
+    <p class="brand-subtitle">AI Retention & Churn Prediction SaaS</p>
 
-            {% with messages = get_flashed_messages(with_categories=true) %}
-                {% if messages %}
-                    {% for category, message in messages %}
-                        <div class="alert alert-{{ category }}">{{ message }}</div>
-                    {% endfor %}
-                {% endif %}
-            {% endwith %}
+    {% if error %}
+      <div class="alert alert-error">{{ error }}</div>
+    {% endif %}
 
-            <form method="POST" action="{{ url_for('login') if mode == 'login' else url_for('signup') }}">
-                {% if mode == 'signup' %}
-                <div class="form-group">
-                    <label for="name">Full Name</label>
-                    <input type="text" id="name" name="name" placeholder="e.g., Irfan" required>
-                </div>
-                {% endif %}
-
-                <div class="form-group">
-                    <label for="email">Work Email</label>
-                    <input type="email" id="email" name="email" placeholder="you@company.com" required>
-                </div>
-
-                <div class="form-group">
-                    <label for="password">Password</label>
-                    <input type="password" id="password" name="password" placeholder="••••••••" required>
-                </div>
-
-                <button type="submit" class="btn-primary">
-                    {{ 'Sign In' if mode == 'login' else 'Create Account' }}
-                </button>
-            </form>
-
-            <div class="auth-footer">
-                {% if mode == 'login' %}
-                    Don't have an account? <a href="{{ url_for('signup') }}">Create one</a>
-                {% else %}
-                    Already have an account? <a href="{{ url_for('login') }}">Sign in</a>
-                {% endif %}
-            </div>
-        </div>
+    <div class="auth-tabs">
+      <button type="button" class="tab-btn active" onclick="showTab('login')">Sign In</button>
+      <button type="button" class="tab-btn" onclick="showTab('signup')">Create Account</button>
     </div>
+
+    <!-- Login Form -->
+    <form id="login-form" action="/login" method="POST" class="auth-form">
+      <label for="login-username">Username</label>
+      <input type="text" id="login-username" name="username" placeholder="Enter username" required />
+
+      <label for="login-password">Password</label>
+      <input type="password" id="login-password" name="password" placeholder="Enter password" required />
+
+      <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+    </form>
+
+    <!-- Signup Form -->
+    <form id="signup-form" action="/signup" method="POST" class="auth-form" style="display: none;">
+      <label for="signup-username">Username</label>
+      <input type="text" id="signup-username" name="username" placeholder="Choose a username" required />
+
+      <label for="signup-password">Password</label>
+      <input type="password" id="signup-password" name="password" placeholder="Create a password" required />
+
+      <button type="submit" class="btn btn-primary btn-block">Create Account</button>
+    </form>
+  </div>
+
+  <script>
+    function showTab(tab) {
+      const loginForm = document.getElementById("login-form");
+      const signupForm = document.getElementById("signup-form");
+      const buttons = document.querySelectorAll(".tab-btn");
+
+      if (tab === "login") {
+        loginForm.style.display = "flex";
+        signupForm.style.display = "none";
+        buttons[0].classList.add("active");
+        buttons[1].classList.remove("active");
+      } else {
+        loginForm.style.display = "none";
+        signupForm.style.display = "flex";
+        buttons[0].classList.remove("active");
+        buttons[1].classList.add("active");
+      }
+    }
+  </script>
 </body>
 </html>
