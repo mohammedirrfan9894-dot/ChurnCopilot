@@ -1,100 +1,185 @@
-import csv
-import io
 import os
-from functools import wraps
-from dotenv import load_dotenv
+import sqlite3
+import pandas as pd
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
-
-import database as db
-import ml_engine
-import ai_service
+from dotenv import load_dotenv
 
 load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "churncopilot-secret-2026")
 
-# Ensure tables exist when server starts
-db.init_db()
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "churn.db")
 
 
-def login_required(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        if "user_id" not in session:
-            if request.path.startswith("/api/"):
-                return jsonify({"error": "Unauthorized. Please log in."}), 401
-            return redirect(url_for("login"))
-        return f(*args, **kwargs)
-    return decorated
+# 1. Database Setup (runs automatically on Render/Gunicorn startup)
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
-def find_col_value(row, possible_names, default=""):
-    """Automatically matches common column names across Netflix/Swiggy/SaaS datasets."""
-    normalized = {k.strip().lower().replace(" ", "_"): v for k, v in row.items() if k}
-    for name in possible_names:
-        if name in normalized and normalized[name] not in (None, ""):
-            return str(normalized[name]).strip()
-    return default
+def init_db():
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS customers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_email TEXT,
+            name TEXT,
+            plan TEXT,
+            monthly_spend REAL DEFAULT 0,
+            churn_probability REAL DEFAULT 0,
+            risk_level TEXT,
+            top_signal TEXT
+        )
+    """)
+    conn.commit()
+    conn.close()
 
 
+init_db()
+
+
+# 2. Helper: Estimate Churn Risk from CSV Row
+def estimate_churn(row):
+    # Flexible column lookups so sample_customers.csv & other CSVs both work
+    def pick(keys, default=None):
+        for k in keys:
+            for col in row.index:
+                if col.strip().lower() == k.lower():
+                    val = row[col]
+                    if pd.notna(val):
+                        return val
+        return default
+
+    name = str(pick(["name", "customer_name", "customer", "customer_id", "customerid", "user_id"], "Customer"))
+    plan = str(pick(["plan", "subscription_type", "contract", "tier"], "Standard"))
+    spend_raw = pick(["monthly_spend", "monthly_revenue", "monthlycharges", "monthly_charges", "spend", "price"], 29.0)
+    try:
+        spend = float(str(spend_raw).replace("\$", "").replace(",", "").strip())
+    except ValueError:
+        spend = 29.0
+
+    # Simple risk scoring if CSV doesn't already have a churn probability column
+    prob_raw = pick(["churn_probability", "churn_score", "risk_score"], None)
+    if prob_raw is not None:
+        try:
+            prob = float(prob_raw)
+            if prob > 1:
+                prob = prob / 100.0
+        except ValueError:
+            prob = 0.5
+    else:
+        score = 0.25
+        tenure_raw = pick(["tenure", "months_active", "account_age"], None)
+        tickets_raw = pick(["support_tickets", "tickets", "complaints"], None)
+        usage_raw = pick(["login_frequency", "last_login_days", "days_inactive"], None)
+        churn_label = str(pick(["churn", "churned"], "")).strip().lower()
+
+        if churn_label in ("yes", "1", "true"):
+            score = 0.85
+        else:
+            try:
+                if tenure_raw is not None and float(tenure_raw) < 6:
+                    score += 0.25
+            except ValueError:
+                pass
+            try:
+                if tickets_raw is not None and float(tickets_raw) >= 3:
+                    score += 0.25
+            except ValueError:
+                pass
+            try:
+                if usage_raw is not None and float(usage_raw) >= 14:
+                    score += 0.20
+            except ValueError:
+                pass
+        prob = min(round(score, 2), 0.98)
+
+    risk_level = "High" if prob >= 0.6 else ("Medium" if prob >= 0.35 else "Low")
+    if prob >= 0.6:
+        top_signal = str(pick(["top_signal", "reason", "signal"], "Low engagement / high risk"))
+    else:
+        top_signal = str(pick(["top_signal", "reason", "signal"], "Healthy usage"))
+
+    return {
+        "name": name,
+        "plan": plan,
+        "monthly_spend": spend,
+        "churn_probability": prob,
+        "risk_level": risk_level,
+        "top_signal": top_signal,
+    }
+
+
+# 3. Routes: Pages & Auth
 @app.route("/")
 def index():
-    if "user_id" in session:
-        return redirect(url_for("dashboard"))
-    return redirect(url_for("login"))
+    if "user_email" not in session:
+        return redirect(url_for("login"))
+    return render_template("dashboard.html")
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    error = None
-    if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
-        password = request.form.get("password", "")
+    if request.method == "GET":
+        if "user_email" in session:
+            return redirect(url_for("index"))
+        return render_template("login.html")
 
-        conn = db.get_db()
-        user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-        conn.close()
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "").strip()
 
-        if user and check_password_hash(user["password_hash"], password):
-            session["user_id"] = user["id"]
-            session["user_name"] = user["name"]
-            return redirect(url_for("dashboard"))
-        error = "Invalid email or password."
+    if not email or not password:
+        return render_template("login.html", error="All fields are required")
 
-    return render_template("login.html", mode="login", error=error)
+    conn = get_db()
+    user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    conn.close()
+
+    if not user or not check_password_hash(user["password_hash"], password):
+        return render_template("login.html", error="Invalid email or password")
+
+    session["user_email"] = user["email"]
+    session["username"] = user["name"]
+    return redirect(url_for("index"))
 
 
-@app.route("/signup", methods=["GET", "POST"])
+@app.route("/signup", methods=["POST"])
 def signup():
-    error = None
-    if request.method == "POST":
-        name = request.form.get("name", "").strip()
-        email = request.form.get("email", "").strip().lower()
-        password = request.form.get("password", "")
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "").strip()
 
-        if not name or not email or not password:
-            error = "All fields are required."
-        else:
-            conn = db.get_db()
-            existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
-            if existing:
-                conn.close()
-                error = "An account with this email already exists."
-            else:
-                pw_hash = generate_password_hash(password)
-                cur = conn.execute(
-                    "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-                    (name, email, pw_hash)
-                )
-                conn.commit()
-                session["user_id"] = cur.lastrowid
-                session["user_name"] = name
-                conn.close()
-                return redirect(url_for("dashboard"))
+    if not name or not email or not password:
+        return render_template("login.html", error="All fields are required")
 
-    return render_template("login.html", mode="signup", error=error)
+    conn = get_db()
+    existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+    if existing:
+        conn.close()
+        return render_template("login.html", error="Account already exists. Please Sign In.")
+
+    conn.execute(
+        "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
+        (name, email, generate_password_hash(password)),
+    )
+    conn.commit()
+    conn.close()
+
+    session["user_email"] = email
+    session["username"] = name
+    return redirect(url_for("index"))
 
 
 @app.route("/logout")
@@ -103,127 +188,18 @@ def logout():
     return redirect(url_for("login"))
 
 
-@app.route("/dashboard")
-@login_required
-def dashboard():
-    return render_template("dashboard.html", user_name=session.get("user_name", "User"))
-
-
-@app.route("/api/upload", methods=["POST"])
-@login_required
+# 4. API: Upload CSV (uses exact key "file")
+@app.route("/upload", methods=["POST"])
 def upload_csv():
+    if "user_email" not in session:
+        return jsonify({"error": "Please log in first."}), 401
+
     if "file" not in request.files:
-        return jsonify({"error": "No file part in request"}), 400
+        return jsonify({"error": "No file uploaded"}), 400
+
     file = request.files["file"]
     if not file or file.filename == "":
         return jsonify({"error": "No file selected"}), 400
 
-    user_id = session["user_id"]
-    stream = io.StringIO(file.stream.read().decode("utf-8-sig"), newline=None)
-    reader = csv.DictReader(stream)
-
-    conn = db.get_db()
-    conn.execute("DELETE FROM customers WHERE user_id = ?", (user_id,))
-    rows_processed = 0
-
-    for idx, row in enumerate(reader, start=1):
-        name = find_col_value(row, ["name", "customer_name", "user_id", "customer_id", "customer", "id"], f"Customer #{idx}")
-        email = find_col_value(row, ["email", "user_email", "contact", "mail"], "")
-        plan_type = find_col_value(row, ["plan_type", "subscription_type", "plan", "tier", "contract", "package"], "Standard")
-        signup_date = find_col_value(row, ["signup_date", "join_date", "start_date", "created_at"], "")
-
-        try:
-            monthly_spend = float(find_col_value(row, ["monthly_spend", "monthly_revenue", "subscription_fee", "monthlycharges", "amount", "price", "fee", "revenue", "spend"], 0) or 0)
-        except ValueError:
-            monthly_spend = 0.0
-
-        try:
-            login_drop_pct = float(find_col_value(row, ["login_drop_pct", "usage_drop", "drop_pct", "inactivity_pct"], 0) or 0)
-        except ValueError:
-            login_drop_pct = 0.0
-
-        try:
-            support_tickets = int(float(find_col_value(row, ["support_tickets", "tickets", "complaints", "issues", "support_calls"], 0) or 0))
-        except ValueError:
-            support_tickets = 0
-
-        try:
-            last_active_days = int(float(find_col_value(row, ["last_active_days", "days_inactive", "days_since_last_order", "last_login_days", "recency", "tenure"], 0) or 0))
-        except ValueError:
-            last_active_days = 0
-
-        prob, risk_level, top_reason = ml_engine.predict_churn(
-            login_drop_pct, support_tickets, last_active_days, monthly_spend
-        )
-
-        cur = conn.execute(
-            "INSERT INTO customers (user_id, name, email, plan_type, monthly_spend, signup_date) VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, name, email, plan_type, monthly_spend, signup_date)
-        )
-        customer_id = cur.lastrowid
-
-        conn.execute(
-            "INSERT INTO usage_metrics (customer_id, login_drop_pct, support_tickets, last_active_days) VALUES (?, ?, ?, ?)",
-            (customer_id, login_drop_pct, support_tickets, last_active_days)
-        )
-        conn.execute(
-            "INSERT INTO predictions (customer_id, churn_probability, risk_level, top_reason) VALUES (?, ?, ?, ?)",
-            (customer_id, prob, risk_level, top_reason)
-        )
-        rows_processed += 1
-
-    conn.commit()
-    conn.close()
-    return jsonify({"rows": rows_processed, "status": "ok"})
-
-
-@app.route("/api/customers", methods=["GET"])
-@login_required
-def get_customers():
-    user_id = session["user_id"]
-    customers = db.get_dashboard_data(user_id)
-    total = len(customers)
-    high_risk = sum(1 for c in customers if c.get("risk_level") == "High")
-    revenue_at_risk = round(
-        sum(float(c.get("monthly_spend", 0) or 0) for c in customers if c.get("risk_level") == "High"),
-        2
-    )
-    return jsonify({
-        "customers": customers,
-        "stats": {
-            "total": total,
-            "high_risk": high_risk,
-            "revenue_at_risk": revenue_at_risk
-        }
-    })
-
-
-@app.route("/api/generate-email", methods=["POST"])
-@login_required
-def generate_email():
-    data = request.get_json() or {}
-    customer_id = data.get("customer_id")
-    name = data.get("name", "Customer")
-    plan_type = data.get("plan_type", "Pro")
-    monthly_spend = data.get("monthly_spend", 0)
-    risk_level = data.get("risk_level", "High")
-    top_reason = data.get("top_reason", "recent drop in engagement")
-
-    email_draft = ai_service.generate_retention_email(
-        name, plan_type, monthly_spend, risk_level, top_reason
-    )
-
-    if customer_id:
-        conn = db.get_db()
-        conn.execute(
-            "INSERT INTO retention_actions (customer_id, ai_email_draft, status) VALUES (?, ?, 'Draft')",
-            (customer_id, email_draft)
-        )
-        conn.commit()
-        conn.close()
-
-    return jsonify({"email_draft": email_draft})
-
-
-if __name__ == "__main__":
-    app.run(debug=True)
+    if not file.filename.lower().endswith(".csv"):
+        return jsonify({"error": "Please upload a valid .csv file"}), 40
