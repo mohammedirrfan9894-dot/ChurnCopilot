@@ -13,11 +13,17 @@ async function loadCustomers() {
             .filter(c => c.risk_level === "High")
             .reduce((sum, c) => sum + (parseFloat(c.monthly_spend) || 0), 0);
 
-        document.getElementById("statTotal").textContent = total;
-        document.getElementById("statHighRisk").textContent = highRisk;
-        document.getElementById("statRevenue").textContent = "$" + revenueAtRisk.toFixed(2);
+        const statTotal = document.getElementById("statTotal");
+        const statHighRisk = document.getElementById("statHighRisk");
+        const statRevenue = document.getElementById("statRevenue");
 
-        const tbody = document.getElementById("customerTableBody");
+        if (statTotal) statTotal.textContent = total;
+        if (statHighRisk) statHighRisk.textContent = highRisk;
+        if (statRevenue) statRevenue.textContent = "$" + revenueAtRisk.toFixed(2);
+
+        const tbody = document.getElementById("customerTableBody") || document.querySelector("tbody");
+        if (!tbody) return;
+
         if (!customers || customers.length === 0) {
             tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No customers uploaded yet. Upload your sample CSV above.</td></tr>';
             return;
@@ -46,23 +52,31 @@ async function loadCustomers() {
     }
 }
 
-document.getElementById("uploadBtn").addEventListener("click", async () => {
-    const fileInput = document.getElementById("csvFile");
-    const statusEl = document.getElementById("uploadStatus");
+async function handleUpload(e) {
+    if (e) e.preventDefault();
 
-    if (!fileInput.files.length) {
-        statusEl.style.display = "block";
-        statusEl.className = "status-msg alert alert-error";
-        statusEl.textContent = "Please choose a .csv file first.";
+    const fileInput = document.getElementById("csvFile") || document.querySelector('input[type="file"]');
+    let statusEl = document.getElementById("uploadStatus");
+
+    if (!fileInput || !fileInput.files.length) {
+        if (statusEl) {
+            statusEl.style.display = "block";
+            statusEl.className = "status-msg alert alert-error";
+            statusEl.textContent = "Please choose a .csv file first.";
+        } else {
+            alert("Please choose a .csv file first.");
+        }
         return;
     }
 
     const formData = new FormData();
     formData.append("file", fileInput.files[0]);
 
-    statusEl.style.display = "block";
-    statusEl.className = "status-msg alert alert-success";
-    statusEl.textContent = "Uploading and running churn predictions...";
+    if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.className = "status-msg alert alert-success";
+        statusEl.textContent = "Uploading and running churn predictions...";
+    }
 
     try {
         const res = await fetch("/upload", { method: "POST", body: formData });
@@ -75,59 +89,84 @@ document.getElementById("uploadBtn").addEventListener("click", async () => {
         }
 
         if (res.ok) {
-            statusEl.textContent = result.message || "Uploaded and analyzed successfully!";
+            if (statusEl) statusEl.textContent = result.message || "Uploaded and analyzed successfully!";
             setTimeout(loadCustomers, 600);
         } else {
-            statusEl.className = "status-msg alert alert-error";
-            statusEl.textContent = "Upload failed: " + (result.error || res.status);
+            if (statusEl) {
+                statusEl.className = "status-msg alert alert-error";
+                statusEl.textContent = "Upload failed: " + (result.error || res.status);
+            } else {
+                alert("Upload failed: " + (result.error || res.status));
+            }
         }
     } catch (err) {
-        statusEl.className = "status-msg alert alert-error";
-        statusEl.textContent = "Network error: " + err.message;
+        if (statusEl) {
+            statusEl.className = "status-msg alert alert-error";
+            statusEl.textContent = "Network error: " + err.message;
+        }
     }
-});
+}
 
 async function draftEmail(customer) {
     const modal = document.getElementById("emailModal");
     const textarea = document.getElementById("emailDraftText");
-    document.getElementById("modalTitle").textContent = `AI Retention Email — ${customer.name}`;
-    textarea.value = "Generating personalized email draft with Gemini...";
-    modal.style.display = "flex";
+    const modalTitle = document.getElementById("modalTitle");
+
+    if (modalTitle) modalTitle.textContent = `AI Retention Email — ${customer.name}`;
+    if (textarea) textarea.value = "Generating personalized email draft with Gemini...";
+    if (modal) modal.style.display = "flex";
 
     try {
         const res = await fetch("/api/generate-email", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                customer_id: customer.id
-            })
+            body: JSON.stringify({ customer_id: customer.id })
         });
         const data = await res.json();
-        if (data.body) {
-            textarea.value = `Subject: ${data.subject}\n\n${data.body}`;
+        const emailText = data.body ? `Subject: ${data.subject}\n\n${data.body}` : (data.error || "Could not generate email draft.");
+        if (textarea) {
+            textarea.value = emailText;
         } else {
-            textarea.value = data.error || "Could not generate email draft.";
+            alert(emailText);
         }
     } catch (err) {
-        textarea.value = "Error generating email: " + err.message;
+        if (textarea) textarea.value = "Error generating email: " + err.message;
     }
 }
 
-document.getElementById("closeModal").addEventListener("click", () => {
-    document.getElementById("emailModal").style.display = "none";
+document.addEventListener("DOMContentLoaded", () => {
+    const uploadBtn = document.getElementById("uploadBtn");
+    const uploadForm = document.querySelector("form");
+    if (uploadBtn) {
+        uploadBtn.addEventListener("click", handleUpload);
+    } else if (uploadForm) {
+        uploadForm.addEventListener("submit", handleUpload);
+    }
+
+    const closeModal = document.getElementById("closeModal");
+    if (closeModal) {
+        closeModal.addEventListener("click", () => {
+            const modal = document.getElementById("emailModal");
+            if (modal) modal.style.display = "none";
+        });
+    }
+
+    const copyEmailBtn = document.getElementById("copyEmailBtn");
+    if (copyEmailBtn) {
+        copyEmailBtn.addEventListener("click", () => {
+            const textarea = document.getElementById("emailDraftText");
+            if (textarea) {
+                navigator.clipboard.writeText(textarea.value);
+                copyEmailBtn.textContent = "Copied!";
+                setTimeout(() => copyEmailBtn.textContent = "Copy Email", 1500);
+            }
+        });
+    }
+
+    const refreshBtn = document.getElementById("refreshBtn");
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", loadCustomers);
+    }
+
+    loadCustomers();
 });
-
-document.getElementById("copyEmailBtn").addEventListener("click", () => {
-    const textarea = document.getElementById("emailDraftText");
-    navigator.clipboard.writeText(textarea.value);
-    const btn = document.getElementById("copyEmailBtn");
-    btn.textContent = "Copied!";
-    setTimeout(() => btn.textContent = "Copy Email", 1500);
-});
-
-const refreshBtn = document.getElementById("refreshBtn");
-if (refreshBtn) {
-    refreshBtn.addEventListener("click", loadCustomers);
-}
-
-loadCustomers();
