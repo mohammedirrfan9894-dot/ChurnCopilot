@@ -5,27 +5,36 @@ async function loadCustomers() {
             console.error("Failed to load customers: HTTP", res.status);
             return;
         }
-        const data = await res.json();
+        const customers = await res.json();
 
-        document.getElementById("statTotal").textContent = data.stats.total;
-        document.getElementById("statHighRisk").textContent = data.stats.high_risk;
-        document.getElementById("statRevenue").textContent = "$" + data.stats.revenue_at_risk;
+        const total = customers.length;
+        const highRisk = customers.filter(c => c.risk_level === "High").length;
+        const revenueAtRisk = customers
+            .filter(c => c.risk_level === "High")
+            .reduce((sum, c) => sum + (parseFloat(c.monthly_spend) || 0), 0);
+
+        document.getElementById("statTotal").textContent = total;
+        document.getElementById("statHighRisk").textContent = highRisk;
+        document.getElementById("statRevenue").textContent = "$" + revenueAtRisk.toFixed(2);
 
         const tbody = document.getElementById("customerTableBody");
-        if (!data.customers || data.customers.length === 0) {
+        if (!customers || customers.length === 0) {
             tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No customers uploaded yet. Upload your sample CSV above.</td></tr>';
             return;
         }
 
-        tbody.innerHTML = data.customers.map(c => {
+        tbody.innerHTML = customers.map(c => {
             const badgeClass = c.risk_level === "High" ? "badge-high" : (c.risk_level === "Medium" ? "badge-med" : "badge-low");
+            const pct = Math.round((c.churn_probability || 0) * 100);
+            const plan = c.plan || c.plan_type || "-";
+            const reason = c.top_signal || c.top_reason || "-";
             return `
                 <tr>
-                    <td><strong>${c.name}</strong><br><small>${c.email || ""}</small></td>
-                    <td>${c.plan_type || "-"}</td>
-                    <td>$${c.monthly_spend || 0}</td>
-                    <td><span class="badge ${badgeClass}">${c.risk_level} (${c.churn_probability}%)</span></td>
-                    <td>${c.top_reason || "-"}</td>
+                    <td><strong>${c.name}</strong></td>
+                    <td>${plan}</td>
+                    <td>$${(parseFloat(c.monthly_spend) || 0).toFixed(2)}</td>
+                    <td><span class="badge ${badgeClass}">${c.risk_level} (${pct}%)</span></td>
+                    <td>${reason}</td>
                     <td>
                         <button class="btn-outline btn-sm" onclick='draftEmail(${JSON.stringify(c)})'>Draft Email</button>
                     </td>
@@ -56,7 +65,7 @@ document.getElementById("uploadBtn").addEventListener("click", async () => {
     statusEl.textContent = "Uploading and running churn predictions...";
 
     try {
-        const res = await fetch("/api/upload", { method: "POST", body: formData });
+        const res = await fetch("/upload", { method: "POST", body: formData });
         const text = await res.text();
         let result = {};
         try {
@@ -66,8 +75,8 @@ document.getElementById("uploadBtn").addEventListener("click", async () => {
         }
 
         if (res.ok) {
-            statusEl.textContent = `Processing ${result.rows} rows... refreshing table.`;
-            setTimeout(loadCustomers, 1200);
+            statusEl.textContent = result.message || "Uploaded and analyzed successfully!";
+            setTimeout(loadCustomers, 600);
         } else {
             statusEl.className = "status-msg alert alert-error";
             statusEl.textContent = "Upload failed: " + (result.error || res.status);
@@ -90,16 +99,15 @@ async function draftEmail(customer) {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                customer_id: customer.id,
-                name: customer.name,
-                plan_type: customer.plan_type,
-                monthly_spend: customer.monthly_spend,
-                risk_level: customer.risk_level,
-                top_reason: customer.top_reason
+                customer_id: customer.id
             })
         });
         const data = await res.json();
-        textarea.value = data.email_draft || "Could not generate email draft.";
+        if (data.body) {
+            textarea.value = `Subject: ${data.subject}\n\n${data.body}`;
+        } else {
+            textarea.value = data.error || "Could not generate email draft.";
+        }
     } catch (err) {
         textarea.value = "Error generating email: " + err.message;
     }
@@ -117,7 +125,9 @@ document.getElementById("copyEmailBtn").addEventListener("click", () => {
     setTimeout(() => btn.textContent = "Copy Email", 1500);
 });
 
-document.getElementById("refreshBtn").addEventListener("click", loadCustomers);
+const refreshBtn = document.getElementById("refreshBtn");
+if (refreshBtn) {
+    refreshBtn.addEventListener("click", loadCustomers);
+}
 
-// Initial load
 loadCustomers();

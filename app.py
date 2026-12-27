@@ -11,6 +11,7 @@ except ImportError:
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "churncopilot-secret-2026")
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "churn.db")
 
@@ -28,7 +29,6 @@ def init_db():
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
             email TEXT UNIQUE NOT NULL,
             password_hash TEXT NOT NULL
         )
@@ -67,7 +67,7 @@ def estimate_churn(row, pd_module):
     plan = str(pick(["plan", "subscription_type", "contract", "tier"], "Standard"))
     spend_raw = pick(["monthly_spend", "monthly_revenue", "monthlycharges", "monthly_charges", "spend", "price"], 29.0)
     try:
-        spend = float(str(spend_raw).replace("$", "").replace(",", "").strip())
+        spend = float(str(spend_raw).replace("\$", "").replace(",", "").strip())
     except ValueError:
         spend = 29.0
 
@@ -122,7 +122,7 @@ def estimate_churn(row, pd_module):
     }
 
 
-# 3. Routes: Pages & Auth
+# 3. Routes: Pages & Auth (Email + Password only)
 @app.route("/")
 def index():
     if "user_email" not in session:
@@ -141,35 +141,36 @@ def dashboard():
 def login():
     if request.method == "GET":
         if "user_email" in session:
-            return redirect(url_for("index"))
+            return redirect(url_for("dashboard"))
         return render_template("login.html")
 
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "").strip()
 
     if not email or not password:
-        return render_template("login.html", error="All fields are required")
+        return render_template("login.html", error="Email and password are required")
 
     conn = get_db()
     user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     conn.close()
 
-    if not user or not check_password_hash(user["password_hash"], password):
-        return render_template("login.html", error="Invalid email or password")
+    if not user:
+        return render_template("login.html", error="Account not found. Please Sign Up first.")
+
+    if not check_password_hash(user["password_hash"], password):
+        return render_template("login.html", error="Incorrect password. Please try again.")
 
     session["user_email"] = user["email"]
-    session["username"] = user["name"]
-    return redirect(url_for("index"))
+    return redirect(url_for("dashboard"))
 
 
 @app.route("/signup", methods=["POST"])
 def signup():
-    name = request.form.get("name", "").strip()
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "").strip()
 
-    if not name or not email or not password:
-        return render_template("login.html", error="All fields are required")
+    if not email or not password:
+        return render_template("login.html", error="Email and password are required")
 
     conn = get_db()
     existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
@@ -178,15 +179,14 @@ def signup():
         return render_template("login.html", error="Account already exists. Please Sign In.")
 
     conn.execute(
-        "INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)",
-        (name, email, generate_password_hash(password)),
+        "INSERT INTO users (email, password_hash) VALUES (?, ?)",
+        (email, generate_password_hash(password)),
     )
     conn.commit()
     conn.close()
 
     session["user_email"] = email
-    session["username"] = name
-    return redirect(url_for("index"))
+    return redirect(url_for("dashboard"))
 
 
 @app.route("/logout")
